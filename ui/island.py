@@ -115,8 +115,8 @@ class IslandWindow(QWidget):
     INSET = 10              # 外边距：只给阴影留一点空间，尽量别占着最大化窗口的标题栏
     SNAP_DIST = 48          # 胶囊本体离屏幕任一边小于这个距离，松手就吸附上去
     COLLAPSED_W = 420        # 右端速率贴紧指标后按实测最宽内容定的宽，整体更紧凑
-    COLLAPSED_H_IDLE = 42
-    COLLAPSED_H_PLAY = 56
+    COLLAPSED_H_IDLE = 36
+    COLLAPSED_H_PLAY = 48
     SIDE_W = 74             # 贴左右两侧时的竖向胶囊（本体尺寸，不含 INSET）；磁盘读写合并一行后要更宽
     SIDE_H = 300
     PAGE_SIZES = {
@@ -610,20 +610,23 @@ class IslandWindow(QWidget):
         if dock == "top":
             # 顶/底一律按屏幕水平居中，不继承旧中心，避免拖上去后停在松手的位置
             x = a.left() + int(round((a.width() - size.width()) / 2.0))
-            y = a.top()
+            y = a.top() - self.INSET                 # 让本体贴紧屏幕上边缘
         elif dock == "bottom":
             x = a.left() + int(round((a.width() - size.width()) / 2.0))
-            y = a.bottom() - size.height() + 1      # 底边贴任务栏上方
+            y = a.bottom() - size.height() + self.INSET   # 本体贴紧任务栏上沿
         elif dock == "left":
-            x = a.left()
+            x = a.left() - self.INSET
             y = int(round(self._cy(ref) - size.height() / 2.0))
         elif dock == "right":
-            x = a.right() - size.width() + 1
+            x = a.right() - size.width() + self.INSET
             y = int(round(self._cy(ref) - size.height() / 2.0))
         else:
             x, y = ref.x(), ref.y()
-        x = min(max(x, a.left()), a.right() - size.width() + 1)
-        y = min(max(y, a.top()), a.bottom() - size.height() + 1)
+        # 允许 window 横向/纵向超出可用区域一个 INSET，本体才好压到屏幕边上
+        x = min(max(x, a.left() - self.INSET),
+                a.right() + 1 - size.width() + self.INSET)
+        y = min(max(y, a.top() - self.INSET),
+                a.bottom() + 1 - size.height() + self.INSET)
         return QRect(x, y, size.width(), size.height())
 
     def _target_rect(self, expanded: bool) -> QRect:
@@ -645,8 +648,10 @@ class IslandWindow(QWidget):
         else:
             x = int(round(self._cx(d) - size.width() / 2.0))
             y = d.top()
-        x = min(max(x, a.left()), a.right() - size.width() + 1)
-        y = min(max(y, a.top()), a.bottom() - size.height() + 1)
+        x = min(max(x, a.left() - self.INSET),
+                a.right() + 1 - size.width() + self.INSET)
+        y = min(max(y, a.top() - self.INSET),
+                a.bottom() + 1 - size.height() + self.INSET)
         return QRect(int(x), int(y), size.width(), size.height())
 
     def _sync_collapsed_size(self) -> None:
@@ -2017,8 +2022,8 @@ class IslandWindow(QWidget):
             self._paint_collapsed_side(p, body)
             return
         d = self._data
-        tall = body.height() > 58.0  # 有音乐时胶囊更高，指标行上移给频谱让位
-        cy = body.top() + (11 if tall else 21)
+        tall = body.height() > 46.0  # 有音乐时胶囊更高，指标行上移给频谱让位
+        cy = body.top() + (11 if tall else body.height() / 2.0)
         margin = 20
         left = body.left() + margin
 
