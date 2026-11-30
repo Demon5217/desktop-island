@@ -112,11 +112,11 @@ RATE_FOCUS = {"net_up", "net_down", "disk_r", "disk_w"}
 
 
 class IslandWindow(QWidget):
-    INSET = 12
+    INSET = 10              # 外边距：只给阴影留一点空间，尽量别占着最大化窗口的标题栏
     SNAP_DIST = 48          # 胶囊本体离屏幕任一边小于这个距离，松手就吸附上去
     COLLAPSED_W = 420        # 右端速率贴紧指标后按实测最宽内容定的宽，整体更紧凑
-    COLLAPSED_H_IDLE = 52
-    COLLAPSED_H_PLAY = 68
+    COLLAPSED_H_IDLE = 42
+    COLLAPSED_H_PLAY = 56
     SIDE_W = 74             # 贴左右两侧时的竖向胶囊（本体尺寸，不含 INSET）；磁盘读写合并一行后要更宽
     SIDE_H = 300
     PAGE_SIZES = {
@@ -164,6 +164,8 @@ class IslandWindow(QWidget):
         self._press_row = None
         self._press_pos = None
         self._suppress_capture = False
+        self._screen_hooked = False
+        self._hooked_screen = None
 
         # 记事本
         self._notes = NoteStore()
@@ -606,10 +608,11 @@ class IslandWindow(QWidget):
             ref = QRect(a.left() + (a.width() - size.width()) // 2, a.top(),
                         size.width(), size.height())
         if dock == "top":
-            x = int(round(self._cx(ref) - size.width() / 2.0))
+            # 顶/底一律按屏幕水平居中，不继承旧中心，避免拖上去后停在松手的位置
+            x = a.left() + int(round((a.width() - size.width()) / 2.0))
             y = a.top()
         elif dock == "bottom":
-            x = int(round(self._cx(ref) - size.width() / 2.0))
+            x = a.left() + int(round((a.width() - size.width()) / 2.0))
             y = a.bottom() - size.height() + 1      # 底边贴任务栏上方
         elif dock == "left":
             x = a.left()
@@ -1822,6 +1825,85 @@ class IslandWindow(QWidget):
             self._show_toast(f"已结束 {name} ({pid})")
         except Exception as e:
             self._show_toast(f"结束失败：{e}")
+
+    # ================================================================== 窗口行为
+    HTTRANSPARENT = -1
+
+    def _nchit_transparent(self, x: int, y: int) -> bool:
+        """屏幕物理坐标是否落在胶囊本体之外的透明外边距里。"""
+        try:
+            r = ctypes.wintypes.RECT()
+            ctypes.windll.user32.GetWindowRect(int(self.winId()), ctypes.byref(r))
+            # 直接用窗口物理尺寸换算缩放比，多显示器不同 DPI 下也准
+            sx = (r.right - r.left) / float(max(1, self.width()))
+            sy = (r.bottom - r.top) / float(max(1, self.height()))
+            mx = int(round(self.INSET * sx))
+            my = int(round(self.INSET * sy))
+            if (mx * 2 >= r.right - r.left) or (my * 2 >= r.bottom - r.top):
+                mx = my = 0
+            return not (r.left + mx <= x < r.right - mx
+                        and r.top + my <= y < r.bottom - my)
+        except Exception:
+            return False
+
+    def nativeEvent(self, eventType, message):
+        """胶囊本体之外那一圈透明外边距不拦鼠标：返回 HTTRANSPARENT 让点击穿透到下层窗口，
+        这样最大化窗口标题栏上的按钮不会被这层置顶窗口吞掉。"""
+        try:
+            et = eventType
+            if not isinstance(et, str):
+                et = bytes(et).decode("latin-1", "ignore")
+            if et in ("windows_generic_MSG", "windows_dispatcher_MSG"):
+                msg = ctypes.wintypes.MSG.from_address(int(message))
+                if msg.message == 0x0084:                      # WM_NCHITTEST
+                    x = ctypes.c_short(msg.lParam & 0xFFFF).value
+                    y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+                    if self._nchit_transparent(x, y):
+                        return True, self.HTTRANSPARENT
+        except Exception:
+            pass
+        return super().nativeEvent(eventType, message)
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        wh = self.windowHandle()
+        if wh is None:
+            return
+        if not self._screen_hooked:
+            self._screen_hooked = True
+            try:
+                wh.screenChanged.connect(self._on_screen_changed)
+            except Exception:
+                pass
+        self._hook_screen(wh.screen())
+
+    def _hook_screen(self, scr) -> None:
+        if scr is None or scr is self._hooked_screen:
+            return
+        self._hooked_screen = scr
+        try:
+            scr.availableGeometryChanged.connect(self._on_screen_area_changed)
+        except Exception:
+            pass
+
+    def _on_screen_changed(self, scr) -> None:
+        self._hook_screen(scr)
+        self._on_screen_area_changed()
+
+    def _on_screen_area_changed(self, *args) -> None:
+        """分辨率 / DPI / 任务栏高度变化后重算停靠位置，避免用着用着偏出去。"""
+        if self._dragging:
+            return
+        size = self._content_size(False)
+        self._dock_rect = self._dock_rect_for(
+            self._dock, size, QRect(self._dock_rect or self.geometry()))
+        self._anim.stop()
+        if self._expanded:
+            self.setGeometry(self._target_rect(True))
+        else:
+            self.setGeometry(self._dock_rect)
+        self._save_position()
+        self.update()
 
     # ================================================================== 绘制
     def paintEvent(self, e) -> None:
