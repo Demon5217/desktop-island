@@ -1923,12 +1923,12 @@ class IslandWindow(QWidget):
             self.height() - 2 * self.INSET,
         )
         radius = 22.0 if self._expanded else min(body.width(), body.height()) / 2.0
+        radii = self._corner_radii(radius)
 
-        self._paint_shadow(p, body, radius)
-        self._paint_body(p, body, radius)
+        self._paint_shadow(p, body, radii)
+        self._paint_body(p, body, radii)
 
-        path = QPainterPath()
-        path.addRoundedRect(body, radius, radius)
+        path = self._shape_path(body, radii)
         p.setClipPath(path)
 
         self._tab_hits = {}
@@ -1974,17 +1974,71 @@ class IslandWindow(QWidget):
         p.end()
         self._layout_note_editor()
 
-    def _paint_shadow(self, p: QPainter, body: QRectF, radius: float) -> None:
+    def _corner_radii(self, radius: float) -> tuple:
+        """按停靠边给四角半径 (左上, 右上, 右下, 左下)。
+
+        贴着屏幕边的那一侧不做圆角（本来也压到屏幕外了），另一侧留圆弧，
+        所以顶部停靠看起来是「两侧半圆弧下收」的挂片。
+        """
+        r = radius
+        dock = self._dock
+        if dock == "top":
+            return (0.0, 0.0, r, r)
+        if dock == "bottom":
+            return (r, r, 0.0, 0.0)
+        if dock == "left":
+            return (0.0, r, r, 0.0)
+        if dock == "right":
+            return (r, 0.0, 0.0, r)
+        return (r, r, r, r)
+
+    @staticmethod
+    def _shape_path(body: QRectF, radii: tuple) -> QPainterPath:
+        """按四角不同的半径画路径（Qt 的 addRoundedRect 只支持统一半径）。"""
+        tl, tr, br, bl = radii
+        x1, y1, x2, y2 = body.left(), body.top(), body.right(), body.bottom()
+        w, h = body.width(), body.height()
+        tl = min(tl, w / 2.0, h / 2.0)
+        tr = min(tr, w / 2.0, h / 2.0)
+        br = min(br, w / 2.0, h / 2.0)
+        bl = min(bl, w / 2.0, h / 2.0)
+
+        path = QPainterPath()
+        path.moveTo(x1 + tl, y1)
+        path.lineTo(x2 - tr, y1)
+        if tr > 0:
+            path.arcTo(QRectF(x2 - 2 * tr, y1, 2 * tr, 2 * tr), 90.0, -90.0)
+        else:
+            path.lineTo(x2, y1)
+        path.lineTo(x2, y2 - br)
+        if br > 0:
+            path.arcTo(QRectF(x2 - 2 * br, y2 - 2 * br, 2 * br, 2 * br), 0.0, -90.0)
+        else:
+            path.lineTo(x2, y2)
+        path.lineTo(x1 + bl, y2)
+        if bl > 0:
+            path.arcTo(QRectF(x1, y2 - 2 * bl, 2 * bl, 2 * bl), 270.0, -90.0)
+        else:
+            path.lineTo(x1, y2)
+        path.lineTo(x1, y1 + tl)
+        if tl > 0:
+            path.arcTo(QRectF(x1, y1, 2 * tl, 2 * tl), 180.0, -90.0)
+        else:
+            path.lineTo(x1, y1)
+        path.closeSubpath()
+        return path
+
+    def _paint_shadow(self, p: QPainter, body: QRectF, radii: tuple) -> None:
         p.setPen(Qt.NoPen)
         for i in range(self.INSET, 0, -1):
             alpha = int(16 * (1.0 - i / (self.INSET + 2)))
             p.setBrush(QColor(0, 0, 0, max(alpha, 0)))
             r = body.adjusted(-i, -i + 2, i, i + 3)
-            path = QPainterPath()
-            path.addRoundedRect(r, radius + i, radius + i)
-            p.drawPath(path)
+            # 贴着屏幕的那几个角保持直角，不然阴影会绕着屏幕外缘画出一圈
+            grown = tuple(0.0 if v <= 0 else v + i for v in radii)
+            p.drawPath(self._shape_path(r, grown))
 
-    def _paint_body(self, p: QPainter, body: QRectF, radius: float) -> None:
+    def _paint_body(self, p: QPainter, body: QRectF, radii: tuple) -> None:
         grad = QLinearGradient(body.topLeft(), body.bottomLeft())
         grad.setColorAt(0.0, T.BG_TOP)
         grad.setColorAt(0.55, QColor(
@@ -1994,27 +2048,27 @@ class IslandWindow(QWidget):
             T.BG_BOTTOM.alpha(),
         ))
         grad.setColorAt(1.0, T.BG_BOTTOM)
-        path = QPainterPath()
-        path.addRoundedRect(body, radius, radius)
+        path = self._shape_path(body, radii)
         p.fillPath(path, QBrush(grad))
 
         # 顶部内高光：一条中间亮、两头淡的 1px 白线，玻璃感全靠它
         hl_grad = QLinearGradient(body.left(), body.top(), body.right(), body.top())
         hl_grad.setColorAt(0.0, QColor(255, 255, 255, 0))
-        hl_grad.setColorAt(0.35, QColor(255, 255, 255, 46))
-        hl_grad.setColorAt(0.5, QColor(255, 255, 255, 58))
-        hl_grad.setColorAt(0.65, QColor(255, 255, 255, 46))
+        hl_grad.setColorAt(0.35, QColor(255, 255, 255, 40))
+        hl_grad.setColorAt(0.5, QColor(255, 255, 255, 52))
+        hl_grad.setColorAt(0.65, QColor(255, 255, 255, 40))
         hl_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
         p.setPen(QPen(QBrush(hl_grad), 1.0))
         p.setBrush(Qt.NoBrush)
-        p.drawLine(QPointF(body.left() + radius, body.top() + 0.5),
-                   QPointF(body.right() - radius, body.top() + 0.5))
+        p.drawLine(QPointF(body.left() + radii[0], body.top() + 0.5),
+                   QPointF(body.right() - radii[1], body.top() + 0.5))
 
-        hl = QPainterPath()
-        hl.addRoundedRect(body.adjusted(1, 1, -1, -1), max(radius - 1, 2), max(radius - 1, 2))
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(T.STROKE, 1.0))
-        p.drawPath(hl)
+        p.drawPath(self._shape_path(
+            body.adjusted(1, 1, -1, -1),
+            tuple(0.0 if v <= 0 else max(v - 1, 2) for v in radii),
+        ))
 
     # ------------------------------------------------------------ 收起态
     def _paint_collapsed(self, p: QPainter, body: QRectF) -> None:

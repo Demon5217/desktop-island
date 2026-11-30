@@ -9,8 +9,8 @@ from __future__ import annotations
 from PySide6.QtGui import QColor, QFont
 
 # ---------- 配色 ----------
-BG_TOP = QColor(34, 37, 45, 244)      # 胶囊顶部（略亮，玻璃高光带）
-BG_BOTTOM = QColor(9, 10, 14, 244)    # 胶囊底部（更深，压出体积感）
+BG_TOP = QColor(21, 21, 25, 248)      # 胶囊顶部（近黑，留一点上光让边缘不糊）
+BG_BOTTOM = QColor(5, 5, 7, 248)      # 胶囊底部（更沉，接近纯黑）
 STROKE = QColor(255, 255, 255, 30)    # 内描边，给出玻璃边缘感
 CARD_BG = QColor(255, 255, 255, 13)   # 展开态卡片底色
 TEXT = QColor(232, 234, 240)
